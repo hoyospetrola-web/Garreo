@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Alarma de garreo</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0b1418;--panel:#14242b;--ink:#e8f1f2;--dim:#8aa3aa;--acc:#2ec4d6;--ok:#3ddc84;--warn:#ffb020;--bad:#ff3b3b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;gap:8px}
+h1{font-size:18px;margin:0}
+#st{font-size:13px;font-weight:700;padding:5px 12px;border-radius:99px;background:var(--panel);color:var(--dim)}
+#st.wait{background:#24414b;color:var(--ink)}
+#st.on{background:var(--ok);color:#012}
+#st.alarm{background:var(--bad);color:#fff}
+#view{position:relative;flex:1;min-height:220px}
+#map,#radar{position:absolute;inset:0}
+#map{background:#1b2d34}
+#radar{display:none;background:#071012;width:100%;height:100%}
+.tabs{position:absolute;top:8px;left:8px;z-index:900;display:flex;gap:4px}
+.tabs button{min-height:36px;padding:0 12px;font-size:14px;background:rgba(11,20,24,.85)}
+.tabs button.sel{background:var(--acc);color:#012}
+#ctr{position:absolute;bottom:10px;right:10px;z-index:900;min-height:40px;font-size:14px;background:rgba(11,20,24,.85)}
+.ai{font-size:24px;line-height:28px;text-align:center;filter:drop-shadow(0 0 2px #000)}
+.bi{width:18px!important;height:18px!important;margin:-9px 0 0 -9px!important;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 0 6px #000}
+#stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px 10px 0}
+.s{background:var(--panel);border-radius:10px;padding:6px 8px}
+.s b{display:block;font-size:22px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.s span{font-size:12px;color:var(--dim)}
+#d.ok{color:var(--ok)}#d.warn{color:var(--warn)}#d.bad{color:var(--bad)}
+#gps{font-size:13px;color:var(--dim);padding:6px 12px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}#gps button{min-height:36px;font-size:13px;padding:0 10px;background:var(--acc);color:#012}
+#msg{font-size:13px;color:var(--warn);min-height:1.2em;padding:6px 12px 0}
+#ctl{padding:6px 10px 12px;display:grid;gap:8px}
+.row{display:flex;gap:8px;align-items:center}
+.row>button{flex:1}
+button{font:inherit;min-height:50px;border-radius:12px;border:0;padding:0 12px;background:var(--panel);color:var(--ink);font-weight:600;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.4}
+button.p{background:var(--acc);color:#012}
+#arm{background:var(--ok);color:#012}
+#arm.on{background:var(--warn)}
+.small button{min-height:42px;font-size:14px}
+label{font-size:14px;color:var(--dim);white-space:nowrap}
+input[type=range]{flex:1;height:36px;accent-color:var(--acc)}
+#rv{min-width:62px;text-align:right;font-weight:700;font-size:18px}
+details{font-size:14px;color:var(--dim);padding:0 2px}
+details summary{cursor:pointer;padding:6px 0;color:var(--ink)}
+details li{margin:4px 0}
+#alarm{position:fixed;inset:0;z-index:3000;background:var(--bad);display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px}
+#alarm.show{display:flex;animation:fl 1s infinite}
+@keyframes fl{50%{background:#6d0000}}
+#alarm h2{font-size:42px;margin:0}
+#alarm p{font-size:20px;margin:0;max-width:30ch}
+#alarm button{min-width:240px;font-size:20px;background:#fff;color:#900}
+#alarm button.sec{background:transparent;color:#fff;border:2px solid #fff}
+body.night::after{content:"";position:fixed;inset:0;background:rgba(120,0,0,.5);mix-blend-mode:multiply;pointer-events:none;z-index:2500}
+.leaflet-control-attribution{font-size:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⚓ Alarma de garreo</h1>
+  <span id="st">Sin fondeo</span>
+</header>
+
+<div id="view">
+  <div id="map"></div>
+  <svg id="radar"></svg>
+  <div class="tabs"><button id="tMap" class="sel">Mapa</button><button id="tRad">Radar</button></div>
+  <button id="ctr">Centrar</button>
+</div>
+
+<div id="stats">
+  <div class="s"><b id="d">–</b><span>Distancia (m)</span></div>
+  <div class="s"><b id="mx">–</b><span>Máxima (m)</span></div>
+  <div class="s"><b id="ac">–</b><span>GPS ± (m)</span></div>
+  <div class="s"><b id="br">–</b><span>Al ancla (°)</span></div>
+</div>
+<div id="gps">GPS: comprobando…</div>
+<div id="msg">Esperando señal GPS…</div>
+
+<div id="ctl">
+  <div class="row">
+    <label for="rad">Radio</label>
+    <input id="rad" type="range" min="10" max="200" step="5" value="25">
+    <span id="rv">25 m</span>
+  </div>
+  <div class="row">
+    <button id="fix" class="p">Fijar punto de fondeo</button>
+    <button id="arm" disabled>Activar vigilancia</button>
+  </div>
+  <div class="row small">
+    <button id="test">Probar alarma</button>
+    <button id="night">Modo noche</button>
+  </div>
+  <details>
+    <summary>Cómo usarla y limitaciones</summary>
+    <ul>
+      <li>Al echar el ancla, pulsa <b>Fijar punto de fondeo</b> estando sobre el ancla (la posición se promedia con las últimas lecturas). Puedes arrastrar el ancla en el mapa para corregirla.</li>
+      <li>Radio orientativo: cadena horizontal + distancia de proa a donde está el móvil + margen por error del GPS (5–10 m).</li>
+      <li>La alarma salta tras <b>3 lecturas seguidas</b> fuera del radio, ignorando lecturas con mala precisión. También salta si no hay posición GPS fiable durante 90 s.</li>
+      <li><b>Deja la app abierta en primer plano, con la pantalla encendida y el móvil cargando.</b> La app pide al móvil que no apague la pantalla, pero si la bloqueas o cambias de app, el navegador puede dejar de leer el GPS y la alarma no sonará.</li>
+      <li>Sube el volumen y prueba la alarma antes de dormir. En iPhone, el interruptor de silencio puede anular el sonido.</li>
+      <li>El mapa necesita internet; sin cobertura usa la vista <b>Radar</b>, que funciona solo con GPS.</li>
+      <li>Es una ayuda, no sustituye a una alarma de ancla dedicada ni a la guardia.</li>
+    </ul>
+  </details>
+</div>
+
+<div id="alarm" role="alertdialog" aria-live="assertive">
+  <h2>¡GARREO!</h2>
+  <p id="at">El barco se ha alejado del fondeo</p>
+  <button id="snz">Silenciar 2 min</button>
+  <button id="off" class="sec">Detener vigilancia</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const K = 'garreo.v1';
+const R = 6371000, rad = x => x * Math.PI / 180;
+
+let S = {anchor: null, radius: 25, armed: false, maxD: 0, track: []};
+let wasArmed = false;
+try { const o = JSON.parse(localStorage.getItem(K) || '{}'); Object.assign(S, o); wasArmed = !!o.armed; } catch (e) {}
+S.armed = false; // tras recargar, hay que reactivar a mano (sonido y pantalla necesitan un toque)
+const save = () => { try { localStorage.setItem(K, JSON.stringify({...S, track: S.track.slice(-800)})); } catch (e) {} };
+
+let pos = null, recent = [], outCount = 0, lastGood = 0, lastFix = 0;
+let alarmOn = false, snoozeUntil = 0, vib = null, wake = null, ac = null, siren = null, view = 'map';
+
+function dist(a, b) {
+  const dLa = rad(b.lat - a.lat), dLo = rad(b.lon - a.lon);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function brg(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+function msg(t) { $('msg').textContent = t || ''; }
+
+/* ---------- Mapa ---------- */
+let map = null, anM, boatM, circ, accC, trk;
+if (window.L) {
+  map = L.map('map', {zoomControl: false, attributionControl: true}).setView([38.5, -0.5], 7);
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap'});
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 19, attribution: 'Esri'});
+  const sea = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {maxZoom: 18, attribution: '© OpenSeaMap'});
+  osm.addTo(map); sea.addTo(map);
+  L.control.layers({'Mapa': osm, 'Satélite': sat}, {'Balizamiento (OpenSeaMap)': sea}, {position: 'topright'}).addTo(map);
+  anM = L.marker([0, 0], {draggable: true, icon: L.divIcon({html: '⚓', className: 'ai', iconSize: [28, 28], iconAnchor: [14, 14]})});
+  boatM = L.marker([0, 0], {icon: L.divIcon({html: '', className: 'bi', iconSize: [18, 18]}), interactive: false});
+  circ = L.circle([0, 0], {radius: 25, color: '#2ec4d6', weight: 2, fillOpacity: .08});
+  accC = L.circle([0, 0], {radius: 5, color: '#fff', weight: 1, opacity: .5, fillOpacity: .05, interactive: false});
+  trk = L.polyline([], {color: '#ffb020', weight: 2, opacity: .8});
+  anM.on('dragend', () => {
+    const p = anM.getLatLng();
+    S.anchor = {lat: p.lat, lon: p.lng}; S.maxD = 0; outCount = 0; save(); render();
+    msg('Punto de fondeo movido.');
+  });
+} else {
+  view = 'radar';
+  msg('Sin conexión: el mapa no se ha cargado. Usa la vista Radar.');
+}
+
+/* ---------- Radar (sin internet) ---------- */
+function drawRadar() {
+  const svg = $('radar'), w = svg.clientWidth, h = svg.clientHeight;
+  if (!w || !h) return;
+  const cx = w / 2, cy = h / 2;
+  let out = '';
+  if (!S.anchor) {
+    svg.innerHTML = `<text x="${cx}" y="${cy}" fill="#8aa3aa" text-anchor="middle" font-size="15">Fija el punto de fondeo</text>`;
+    return;
+  }
+  const toXY = p => {
+    const dx = rad(p.lon - S.anchor.lon) * R * Math.cos(rad(S.anchor.lat));
+    const dy = rad(p.lat - S.anchor.lat) * R;
+    return [dx, dy];
+  };
+  let span = S.radius;
+  if (pos) span = Math.max(span, dist(S.anchor, pos) * 1.15);
+  const k = Math.min(w, h) * 0.42 / span;
+  for (let i = 1; i <= 4; i++) {
+    const r = span * i / 4 * k;
+    out += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1f3a42" stroke-width="1"/>`;
+  }
+  out += `<circle cx="${cx}" cy="${cy}" r="${S.radius * k}" fill="rgba(46,196,214,.08)" stroke="#2ec4d6" stroke-width="2"/>`;
+  out += `<text x="${cx + S.radius * k + 4}" y="${cy - 4}" fill="#2ec4d6" font-size="12">${S.radius} m</text>`;
+  out += `<text x="${cx}" y="18" fill="#8aa3aa" text-anchor="middle" font-size="13">N</text>`;
+  out += `<line x1="${cx}" y1="24" x2="${cx}" y2="${h - 6}" stroke="#16292f"/><line x1="6" y1="${cy}" x2="${w - 6}" y2="${cy}" stroke="#16292f"/>`;
+  if (S.track.length > 1) {
+    const pts = S.track.map(t => { const [x, y] = toXY({lat: t[0], lon: t[1]}); return `${(cx + x * k).toFixed(1)},${(cy - y * k).toFixed(1)}`; }).join(' ');
+    out += `<polyline points="${pts}" fill="none" stroke="#ffb020" stroke-width="1.5" opacity=".8"/>`;
+  }
+  out += `<text x="${cx}" y="${cy + 8}" text-anchor="middle" font-size="22">⚓</text>`;
+  if (pos) {
+    const [x, y] = toXY(pos);
+    out += `<circle cx="${cx + x * k}" cy="${cy - y * k}" r="${Math.max(4, pos.acc * k)}" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.4)"/>`;
+    out += `<circle cx="${cx + x * k}" cy="${cy - y * k}" r="8" fill="#2ec4d6" stroke="#fff" stroke-width="3"/>`;
+  }
+  svg.innerHTML = out;
+}
+const ro = new ResizeObserver(() => { if (view === 'radar') drawRadar(); if (map) map.invalidateSize(); });
+ro.observe($('view'));
+
+function setView(v) {
+  view = v;
+  $('map').style.display = v === 'map' ? 'block' : 'none';
+  $('radar').style.display = v === 'radar' ? 'block' : 'none';
+  $('tMap').classList.toggle('sel', v === 'map');
+  $('tRad').classList.toggle('sel', v === 'radar');
+  if (v === 'map' && map) setTimeout(() => map.invalidateSize(), 50);
+  render();
+}
+function centre() {
+  if (!map) return;
+  if (S.anchor) map.fitBounds(L.latLng(S.anchor.lat, S.anchor.lon).toBounds(Math.max(S.radius, pos ? dist(S.anchor, pos) : 0) * 2.6));
+  else if (pos) map.setView([pos.lat, pos.lon], 17);
+}
+
+/* ---------- Pintado ---------- */
+function render() {
+  const st = $('st');
+  st.className = alarmOn ? 'alarm' : S.armed ? 'on' : S.anchor ? 'wait' : '';
+  st.textContent = alarmOn ? 'ALARMA' : S.armed ? 'Vigilando' : S.anchor ? 'Fondeado' : 'Sin fondeo';
+  $('arm').disabled = !S.anchor;
+  $('arm').textContent = S.armed ? 'Desactivar vigilancia' : 'Activar vigilancia';
+  $('arm').classList.toggle('on', S.armed);
+  $('rv').textContent = S.radius + ' m';
+  $('rad').value = S.radius;
+  $('ac').textContent = pos ? Math.round(pos.acc) : '–';
+  const dEl = $('d');
+  if (pos && S.anchor) {
+    const d = dist(S.anchor, pos);
+    dEl.textContent = d.toFixed(0);
+    dEl.className = d > S.radius ? 'bad' : d > S.radius * 0.8 ? 'warn' : 'ok';
+    $('br').textContent = Math.round(brg(pos, S.anchor)).toString().padStart(3, '0');
+  } else { dEl.textContent = '–'; dEl.className = ''; $('br').textContent = '–'; }
+  $('mx').textContent = S.anchor && S.maxD ? S.maxD.toFixed(0) : '–';
+
+  if (map) {
+    if (S.anchor) {
+      const ll = [S.anchor.lat, S.anchor.lon];
+      anM.setLatLng(ll).addTo(map);
+      circ.setLatLng(ll).setRadius(S.radius).addTo(map);
+      circ.setStyle({color: alarmOn ? '#ff3b3b' : '#2ec4d6'});
+      trk.setLatLngs(S.track).addTo(map);
+    } else { anM.remove(); circ.remove(); trk.remove(); }
+    if (pos) {
+      boatM.setLatLng([pos.lat, pos.lon]).addTo(map);
+      accC.setLatLng([pos.lat, pos.lon]).setRadius(pos.acc).addTo(map);
+    }
+  }
+  if (view === 'radar') drawRadar();
+}
+
+/* ---------- GPS ---------- */
+let firstFix = true;
+function onPos(p) {
+  pos = {lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now()};
+  if (S.armed && lastFix && pos.t - lastFix > 60000) msg('Atención: hubo un hueco de ' + Math.round((pos.t - lastFix) / 1000) + ' s sin lecturas GPS (¿pantalla bloqueada o app en segundo plano?).');
+  else if ($('msg').textContent.startsWith('Esperando')) msg('');
+  lastFix = pos.t;
+  gps('OK, última lectura ' + new Date(pos.t).toLocaleTimeString() + ' (±' + Math.round(pos.acc) + ' m)');
+  recent.push(pos); if (recent.length > 10) recent.shift();
+  if (firstFix && map && !S.anchor) { map.setView([pos.lat, pos.lon], 17); firstFix = false; }
+  if (firstFix && map && S.anchor) { centre(); firstFix = false; }
+
+  const good = pos.acc <= Math.max(S.radius, 40);
+  if (good) lastGood = pos.t;
+  if (S.armed && S.anchor && good) {
+    const d = dist(S.anchor, pos);
+    if (d > S.maxD) S.maxD = d;
+    const last = S.track[S.track.length - 1];
+    if (!last || dist({lat: last[0], lon: last[1]}, pos) > 2) {
+      S.track.push([+pos.lat.toFixed(6), +pos.lon.toFixed(6)]);
+      if (S.track.length > 2000) S.track.splice(0, 500);
+    }
+    outCount = d > S.radius ? outCount + 1 : 0;
+    if (outCount >= 3) trigger('El barco está a ' + Math.round(d) + ' m del punto de fondeo (radio ' + S.radius + ' m).');
+    save();
+  }
+  render();
+}
+function onErr(e) {
+  gps(e.code === 1 ? 'permiso denegado (código 1).' : e.code === 2 ? 'posición no disponible (¿ubicación del móvil apagada?).' : 'sin respuesta (tiempo agotado).', true);
+  if (e.code === 1) msg('Permiso de ubicación denegado. Actívalo para esta web en los ajustes del navegador.');
+  else if (e.code === 3) msg('El GPS tarda en responder…');
+  else msg('Error de GPS: ' + e.message);
+}
+function gps(t, btn) {
+  $('gps').innerHTML = '';
+  const s = document.createElement('span'); s.textContent = 'GPS: ' + t; $('gps').append(s);
+  if (btn) { const b = document.createElement('button'); b.textContent = 'Pedir ubicación'; b.onclick = ask; $('gps').append(b); }
+}
+function ask() {
+  gps('pidiendo permiso…');
+  navigator.geolocation.getCurrentPosition(onPos, onErr, {enableHighAccuracy: true, maximumAge: 0, timeout: 20000});
+}
+try {
+  navigator.permissions.query({name: 'geolocation'}).then(r => {
+    const f = () => { if (!pos) gps(r.state === 'granted' ? 'permiso concedido, esperando señal…' : r.state === 'denied' ? 'permiso DENEGADO en este navegador o página.' : 'falta dar permiso.', r.state !== 'granted'); };
+    f(); r.onchange = f;
+  }).catch(() => {});
+} catch (e) {}
+if (!window.isSecureContext) {
+  msg('Esta página no se ha abierto desde una dirección https, así que el navegador bloquea el GPS. Súbela a una web con https (por ejemplo, GitHub Pages).');
+} else if ('geolocation' in navigator) {
+  navigator.geolocation.watchPosition(onPos, onErr, {enableHighAccuracy: true, maximumAge: 0, timeout: 30000});
+  setTimeout(() => {
+    if (!pos && $('msg').textContent.startsWith('Esperando'))
+      msg('El GPS no responde y no se ha pedido permiso. Si estás viendo la página dentro de otra app (vista previa de archivos, Claude, WhatsApp…), ábrela en Chrome o Safari desde su dirección https.');
+  }, 15000);
+} else msg('Este navegador no da acceso al GPS.');
+
+setInterval(() => {
+  if (S.armed && lastGood && Date.now() - lastGood > 90000)
+    trigger('Sin posición GPS fiable desde hace ' + Math.round((Date.now() - lastGood) / 1000) + ' s.');
+}, 5000);
+
+/* ---------- Sonido, vibración, pantalla ---------- */
+function audioUnlock() {
+  try {
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+  } catch (e) {}
+}
+function sirenOn() {
+  audioUnlock();
+  if (!ac || siren) return;
+  try {
+    const o = ac.createOscillator(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+    o.type = 'square'; o.frequency.value = 950;
+    lfo.type = 'sine'; lfo.frequency.value = 1.5; lg.gain.value = 450;
+    lfo.connect(lg); lg.connect(o.frequency);
+    g.gain.value = 0.9; o.connect(g); g.connect(ac.destination);
+    o.start(); lfo.start(); siren = {o, lfo};
+  } catch (e) {}
+}
+function sirenOff() { if (siren) { try { siren.o.stop(); siren.lfo.stop(); } catch (e) {} siren = null; } }
+
+async function lock() {
+  try {
+    if ('wakeLock' in navigator && !wake) {
+      wake = await navigator.wakeLock.request('screen');
+      wake.addEventListener('release', () => { wake = null; });
+    } else if (!('wakeLock' in navigator)) msg('Este navegador no puede mantener la pantalla encendida: desactiva el bloqueo automático en los ajustes del móvil.');
+  } catch (e) { msg('No se pudo mantener la pantalla encendida: desactiva el bloqueo automático.'); }
+}
+function unlock() { if (wake) { wake.release().catch(() => {}); wake = null; } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.armed) lock(); });
+
+function trigger(t, test) {
+  if (alarmOn) { $('at').textContent = t; return; }
+  if (!test && Date.now() < snoozeUntil) return;
+  alarmOn = true;
+  $('at').textContent = t;
+  $('alarm').classList.add('show');
+  sirenOn();
+  if (navigator.vibrate) { navigator.vibrate([700, 300, 700]); vib = setInterval(() => navigator.vibrate([700, 300, 700]), 2000); }
+  render();
+}
+function stopAlarm(snooze) {
+  alarmOn = false;
+  $('alarm').classList.remove('show');
+  sirenOff();
+  clearInterval(vib); vib = null;
+  if (navigator.vibrate) navigator.vibrate(0);
+  outCount = 0;
+  snoozeUntil = snooze ? Date.now() + 120000 : 0;
+  if (snooze) lastGood = Math.max(lastGood, Date.now() - 90000 + 120000);
+  render();
+}
+
+/* ---------- Botones ---------- */
+$('fix').addEventListener('click', () => {
+  audioUnlock();
+  const now = Date.now();
+  const ok = recent.filter(p => now - p.t < 15000);
+  if (!ok.length) { msg('Aún no hay posición GPS. Espera unos segundos.'); return; }
+  let wsum = 0, la = 0, lo = 0;
+  for (const p of ok) { const w = 1 / Math.max(p.acc, 1) ** 2; wsum += w; la += p.lat * w; lo += p.lon * w; }
+  if (S.anchor && !confirmReplace()) return;
+  S.anchor = {lat: la / wsum, lon: lo / wsum};
+  S.maxD = 0; S.track = []; outCount = 0;
+  save(); render(); centre();
+  msg('Punto de fondeo fijado (media de ' + ok.length + ' lecturas, ±' + Math.round(Math.min(...ok.map(p => p.acc))) + ' m).');
+});
+let pendingReplace = 0;
+function confirmReplace() {
+  if (Date.now() - pendingReplace < 4000) { pendingReplace = 0; return true; }
+  pendingReplace = Date.now();
+  msg('Ya hay un punto fijado. Pulsa otra vez para sustituirlo.');
+  return false;
+}
+$('arm').addEventListener('click', () => {
+  if (!S.anchor) return;
+  audioUnlock();
+  S.armed = !S.armed;
+  if (S.armed) { lastGood = Date.now(); outCount = 0; lock(); msg('Vigilancia activa. Deja la app abierta y el móvil cargando.'); }
+  else { unlock(); stopAlarm(false); msg('Vigilancia desactivada.'); }
+  save(); render();
+});
+$('rad').addEventListener('input', e => { S.radius = +e.target.value; outCount = 0; save(); render(); });
+$('test').addEventListener('click', () => { audioUnlock(); trigger('Prueba de alarma. Comprueba que suena alto.', true); });
+$('snz').addEventListener('click', () => stopAlarm(true));
+$('off').addEventListener('click', () => { S.armed = false; unlock(); stopAlarm(false); save(); msg('Vigilancia desactivada.'); });
+$('night').addEventListener('click', () => document.body.classList.toggle('night'));
+$('tMap').addEventListener('click', () => { if (map) setView('map'); else msg('El mapa no está disponible sin conexión.'); });
+$('tRad').addEventListener('click', () => setView('radar'));
+$('ctr').addEventListener('click', () => { if (view === 'map') centre(); else drawRadar(); });
+
+if (wasArmed && S.anchor) msg('La página se recargó: el punto de fondeo se ha conservado, vuelve a pulsar «Activar vigilancia».');
+setView(view);
+}
+</script>
+</body>
+</html>
